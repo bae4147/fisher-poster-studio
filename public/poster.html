@@ -251,7 +251,6 @@ body.editmode .zone.changed{box-shadow:0 0 0 calc(var(--u)*1.2) #f59e0b}
  </div>
 </div></div></div>
 <div id="pconfirm" class="hidden" role="dialog" aria-modal="true"><div class="box"><p>Quit the podcast and hear this section instead?</p><button id="pcno" type="button">Keep listening</button><button id="pcyes" type="button">Quit podcast</button></div></div>
-<section id="pmore"></section>
 
 
 <script src="/lib/sprite.js"></script>
@@ -369,7 +368,6 @@ function renderPoster(v){
   (T.tips||[]).forEach((t,i)=>{const d=el("div");if(t.icon||EDIT)d.append(IC(el("span","ic",t.icon||"＋"),"takeaway.tips."+i+".icon"));d.append(E(el("b",null,t.title),"takeaway.tips."+i+".title"),document.createTextNode(". "),E(el("span",null,t.text),"takeaway.tips."+i+".text"));dd.append(DEL(d,"takeaway.tips",i));});{const n=(T.tips||[]).length;dd.style.gridTemplateColumns="repeat("+(n===4?2:Math.max(1,Math.min(n,3)))+",minmax(0,1fr))";}z4.append(dd);ADD(z4,"takeaway.tips","tip");m.append(z4);
   m.append(Object.assign(el("div",null,"Poster content was drafted by AI from the paper and may contain errors; check the paper for details. Narration uses an AI voice of "+v.displayName+", created with their consent."),{id:"pfoot"}));
   if(EDIT){bindEdit(m);return;}
-  loadMore(v);
   m.querySelectorAll(".zone").forEach(z=>{
     const k=z.dataset.z,start=()=>{openZoom(z);if(pZone!==k)playZone(k);};
     z.addEventListener("click",()=>{if(POD.on){askQuit(()=>{stopPodcast();start();});return;}start();});
