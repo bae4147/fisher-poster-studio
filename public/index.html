@@ -706,9 +706,9 @@ function renderScripts(){
     const d=document.createElement("div");d.className="scr"+(cls?" "+cls:"");const h=document.createElement("div");h.className="h";h.textContent=label;
     const t=document.createElement("textarea");t.value=val||"";
     const row=document.createElement("div");row.className="edrow";row.style.marginTop="6px";
-    const b=document.createElement("button");b.type="button";b.className="btn sec small";b.textContent="Re-record this "+what;
+    const b=document.createElement("button");b.type="button";b.className="btn small";b.textContent="Save";b.title="Saves the text and records the new audio for this "+what;
     const m=document.createElement("span");m.className="edmsg";m.style.margin="0";
-    const mark=()=>{const ch=t.value.trim()!==(val||"").trim();m.className="edmsg";m.textContent=ch?"Changed. Press Re-record to update the audio; the text is saved when you do.":"";};
+    const mark=()=>{const ch=t.value.trim()!==(val||"").trim();m.className="edmsg";m.textContent=ch?"Changed. Press Save to update the text and the audio.":"";};
     t.addEventListener("input",mark);
     b.onclick=async()=>{
       const text=t.value.trim();if(text.length<min){m.className="edmsg bad";m.textContent="The text is too short.";return;}
@@ -724,7 +724,7 @@ function renderScripts(){
         let ok;
         try{ok=await send();}
         catch(e){if(e&&e.code==="no_voice"&&!isHost){ED.hasVoice=false;ED.tmpVoice=null;ok=await send();}else throw e;}
-        if(ok){done(text);val=text;m.className="edmsg ok";m.textContent="Re-recorded. It plays on the poster now.";}
+        if(ok){done(text);val=text;m.className="edmsg ok";m.textContent="Saved. The new audio plays on the poster now.";}
         else{m.className="edmsg";m.textContent="";}
       }
       catch(e){m.className="edmsg bad";m.textContent=(e&&e.message)||"Could not re-record.";}
@@ -828,7 +828,7 @@ function reviewAndEdit(poster,spoken,opts={}){
   if(ED.existing)for(const k of Object.keys(ED.poster.figures))ED.figs[k]={url:"/figure/"+ED.existing+"/"+k+".png"};   // figures already saved
   renderFigList();
   $("figpdfbox").classList.toggle("hidden",!!paperFile||!ED.existing);
-  $("scrnote").textContent=ED.existing?"What the recorded voice says. To change a panel's narration, edit its script and click Re-record (uses ElevenLabs credits for that panel only). Podcast lines can be edited and re-recorded one at a time the same way.":"What your AI voice will say. Edit it so it matches the poster.";
+  $("scrnote").textContent=ED.existing?"What the recorded voice says. To change what the voice says, edit a panel's script or a podcast line and press its Save button. Each Save records new audio for that part only (it uses a few ElevenLabs credits).":"What your AI voice will say. Edit it so it matches the poster.";
   $("edok").textContent=ED.existing?"Save changes":"Looks good: record voice and save";
   document.querySelector("#editor .edbar .muted").textContent=ED.existing?"Editing a finished poster. Narration and podcast audio stay as recorded.":"Nothing is recorded yet. Recording starts when you click the button on the right.";
   document.querySelectorAll(".edtabs button").forEach((x,i)=>x.classList.toggle("on",i===0));document.querySelectorAll(".edsec").forEach((x,i)=>x.classList.toggle("hidden",i!==0));
