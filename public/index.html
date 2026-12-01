@@ -74,6 +74,10 @@ input[type=text]:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rg
 .btn:disabled{opacity:.4;cursor:default}
 .ok{color:#0f8a4b}
 .bad{color:#c2410c}
+.sayrow{display:grid;grid-template-columns:minmax(110px,1fr) auto minmax(160px,1.6fr) auto auto;gap:8px;align-items:center;margin:6px 0}
+.sayrow input{font:inherit;font-size:14.5px;background:#fff;color:#111827;border:1px solid #d1d5db;border-radius:7px;padding:6px 9px;min-width:0}
+.sayrow input.w[readonly]{background:#f3f4f6;color:#374151}
+.sayrow .arr{color:#9ca3af}
 .vtabs{display:flex;gap:6px;margin:6px 0 14px}
 .vtabs button{font:inherit;font-size:14px;padding:7px 14px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#374151;cursor:pointer}
 .vtabs button.on{background:#111827;color:#fff;border-color:#111827}
@@ -150,6 +154,10 @@ code.k{background:#f1f5f9;border:1px solid #e2e8f0;border-radius:5px;padding:1px
    <h2><span class="n">2</span>About you</h2>
    <label class="f" for="dname" style="margin-top:0">Your name as shown on the poster (e.g., Prof. Jane Doe)</label>
    <input type="text" id="dname" maxlength="80" autocomplete="name">
+   <label class="f">How to say your name <span class="muted" style="font-weight:400">(optional)</span></label>
+   <p class="sub" style="margin-bottom:8px;font-size:13.5px">AI voices sometimes mispronounce names. If yours often gets said wrong, spell each part the way it sounds, with the stressed part in capitals (for example, Chandrasekaran → Chun-druh-SEK-uh-run), and press ▶ to hear it. The poster still shows your name as written; only the voice uses this spelling. You can add research terms or place names the same way.</p>
+   <div id="sayrows"></div>
+   <button class="btn sec small" type="button" id="sayadd" style="margin-top:4px">+ Add a word</button>
    <label class="f" for="photoin">Your photo <span class="muted" style="font-weight:400">(optional)</span></label>
    <div class="photo"><img id="photoprev" alt="" class="hidden"><div>
     <input type="file" id="photoin" accept="image/jpeg,image/png,image/webp">
@@ -435,6 +443,38 @@ function addTake(pcm){
   el.querySelector(".rm").onclick=()=>{const i=clips.indexOf(c);if(i>=0)clips.splice(i,1);URL.revokeObjectURL(url);el.remove();updTotal();};
   $("clips").appendChild(el);clips.push(c);updTotal();
 }
+/* ---------- pronunciation (name parts + extra words) ---------- */
+let SAY=[];   // {w, s, name}
+const nameParts=n=>[...new Set(n.replace(/^\s*((prof(essor)?|dr|mr|ms|mrs)\.?\s+)+/i,"").replace(/[(),.]/g," ").split(/\s+/).filter(x=>/\p{L}{2,}/u.test(x)&&!/^(jr|sr|ii|iii|phd)$/i.test(x)))];
+function syncNameRows(){
+  const parts=nameParts($("dname").value||""),old=SAY.filter(r=>r.name),extra=SAY.filter(r=>!r.name);
+  SAY=[...parts.map(w=>({w,s:(old.find(r=>r.w.toLowerCase()===w.toLowerCase())||{}).s||"",name:true})),...extra];
+  drawSay();
+}
+function drawSay(){
+  const box=$("sayrows");box.innerHTML="";
+  SAY.forEach((r,i)=>{
+    const d=document.createElement("div");d.className="sayrow";
+    d.innerHTML=`<input class="w" placeholder="Word" ${r.name?"readonly":""}><span class="arr">→</span><input class="s" placeholder="Sounds like (leave blank if it's fine)"><button class="btn sec small pl" type="button" title="Hear it">▶</button>${r.name?'<button class="btn sec small" type="button" style="visibility:hidden" tabindex="-1">✕</button>':'<button class="btn sec small rm" type="button" title="Remove">✕</button>'}`;
+    const w=d.querySelector(".w"),sv=d.querySelector(".s"),pl=d.querySelector(".pl");
+    w.value=r.w;sv.value=r.s;
+    w.oninput=()=>{r.w=w.value;};sv.oninput=()=>{r.s=sv.value;};
+    pl.onclick=async()=>{
+      const t=(sv.value||w.value).trim();if(!t)return;pl.disabled=true;pl.textContent="…";
+      try{const res=await fetch("/api/say-preview",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({text:t})});
+        if(!res.ok){let m="Couldn't play it.";try{m=(await res.json()).error.message||m;}catch(e){}alert0(m);}
+        else{const a=new Audio(URL.createObjectURL(await res.blob()));a.play();}}
+      catch(e){alert0("Couldn't play it.");}
+      pl.disabled=false;pl.textContent="▶";
+    };
+    const rm=d.querySelector(".rm");if(rm)rm.onclick=()=>{SAY.splice(i,1);drawSay();};
+    box.appendChild(d);
+  });
+}
+const getSay=()=>SAY.map(r=>[r.w.trim(),r.s.trim()]).filter(([w,sv])=>w&&sv);
+$("dname").addEventListener("input",syncNameRows);
+$("sayadd").onclick=()=>{if(SAY.length>=12)return;SAY.push({w:"",s:"",name:false});drawSay();const ins=$("sayrows").querySelectorAll(".w");ins[ins.length-1].focus();};
+syncNameRows();
 function alert0(t){const s=$("envnote");s.className="notice warn";s.textContent=t;setTimeout(()=>s.classList.add("hidden"),6000);}
 function voiceSeconds(){return clips.reduce((a,c)=>a+(c.pcm?c.pcm.length/44100:0),0);}
 function updTotal(){
@@ -742,7 +782,7 @@ $("build").onclick=async()=>{
     const keep=(who,r)=>{if(r&&r.request_id){ids[who].push(r.request_id);ids[who]=ids[who].slice(-3);}};
     for(const [i,k] of SECTIONS.entries()){
       step("narr","on","("+(i+1)+"/"+SECTIONS.length+")");
-      const body=JSON.stringify({voice_id:v.voice_id,voice_token:v.voice_token,slug:v.slug,section:k,text:poster.scripts[k],prev_ids:ids.guest});
+      const body=JSON.stringify({voice_id:v.voice_id,voice_token:v.voice_token,slug:v.slug,section:k,text:poster.scripts[k],prev_ids:ids.guest,say:getSay()});
       let r;try{r=await call("/api/narrate",{method:"POST",headers:{"content-type":"application/json"},body});}
       catch(e){if(e.status>=500||!e.status){await sleep(2000);r=await call("/api/narrate",{method:"POST",headers:{"content-type":"application/json"},body});}else throw e;}
       keep("guest",r);
@@ -754,7 +794,7 @@ $("build").onclick=async()=>{
     for(const [i,l] of L.entries()){
       step("pod","on","("+(i+1)+"/"+L.length+")");
       const body=JSON.stringify({voice_id:v.voice_id,voice_token:v.voice_token,slug:v.slug,index:i,speaker:l.speaker,host:(poster.podcast&&poster.podcast.hostKey)||"stock",text:l.text,
-        previous_text:L.slice(Math.max(0,i-2),i).map(x=>x.text).join(" "),next_text:(L[i+1]&&L[i+1].text)||"",prev_ids:ids[l.speaker==="host"?"host":"guest"]});
+        previous_text:L.slice(Math.max(0,i-2),i).map(x=>x.text).join(" "),next_text:(L[i+1]&&L[i+1].text)||"",prev_ids:ids[l.speaker==="host"?"host":"guest"],say:getSay()});
       let r;try{r=await call("/api/podcast-line",{method:"POST",headers:{"content-type":"application/json"},body});}
       catch(e){if(e.status>=500||!e.status){await sleep(2000);r=await call("/api/podcast-line",{method:"POST",headers:{"content-type":"application/json"},body});}else throw e;}
       keep(l.speaker==="host"?"host":"guest",r);
@@ -771,7 +811,7 @@ $("build").onclick=async()=>{
       catch(e){step("avatar","done","(skipped: "+(e.message||"failed")+"; default character used)");}
     } else step("avatar","done","(no photo; default character)");
     cur="save";step("save","on");
-    const r=await call("/api/publish",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({slug:v.slug,voice_id:v.voice_id,voice_token:v.voice_token,displayName:name,spokenName:spoken,poster})});
+    const r=await call("/api/publish",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({slug:v.slug,voice_id:v.voice_id,voice_token:v.voice_token,displayName:name,spokenName:spoken,poster,say:getSay()})});
     published=true;step("save","done");
     const link=location.origin+"/p/"+r.slug;
     $("builddone").innerHTML='<b>Your poster is ready.</b> <a href="/p/'+r.slug+'" target="_blank" rel="noopener">Open it</a>. Share this link: <code class="k">'+esc(link)+'</code> <button class="btn sec small" type="button" id="copylink">Copy link</button><br>This link stays up. Editing is not available yet; building again makes a new poster with its own link.';

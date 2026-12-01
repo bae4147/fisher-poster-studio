@@ -355,7 +355,25 @@ const LANG_CODE_MODELS = /^(eleven_turbo_v2_5|eleven_flash_v2_5|eleven_v3|eleven
    - previous_text / next_text only when there is nothing to stitch to. */
 const STITCH_MODELS = /^(eleven_multilingual_v2|eleven_turbo_v2_5|eleven_flash_v2_5|eleven_turbo_v2|eleven_flash_v2)$/;
 const seedFor = slug => { let h = 2166136261; for (const c of String(slug || "")) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0) % 4294967295; };
+/* Pronunciation: the author lists words the voice gets wrong (their name, a term) with a sound-it-out spelling.
+   The spelling replaces the word only in the text sent to ElevenLabs; the poster and stored scripts keep the real word. */
+const cleanSay = a => (Array.isArray(a) ? a : []).slice(0, 12)
+  .map(x => [String((x && x[0]) || "").trim().slice(0, 60), String((x && x[1]) || "").trim().slice(0, 80)])
+  .filter(([w, sv]) => w.length >= 2 && sv && w.toLowerCase() !== sv.toLowerCase())
+  .sort((a, b) => b[0].length - a[0].length);   // "Chandrasekaran's" style matches: longer words first
+const escRe = t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function applySay(text, say) {
+  let t = String(text || "");
+  for (const [w, sv] of say || []) t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escRe(w)}(?![\\p{L}\\p{N}])`, "giu"), sv);
+  return t;
+}
+
 async function tts(env, voiceId, text, ctx = {}) {
+  if (ctx.say && ctx.say.length) {
+    text = applySay(text, ctx.say);
+    if (ctx.previous_text) ctx = { ...ctx, previous_text: applySay(ctx.previous_text, ctx.say) };
+    if (ctx.next_text) ctx = { ...ctx, next_text: applySay(ctx.next_text, ctx.say) };
+  }
   const model = ctx.model || env.MODEL_ID || "eleven_multilingual_v2";
   const ids = (Array.isArray(ctx.prev_ids) ? ctx.prev_ids : []).filter(x => /^[\w-]{6,80}$/.test(String(x))).slice(-3);
   const stitch = ids.length && STITCH_MODELS.test(model);
@@ -593,7 +611,7 @@ async function api(request, env, url) {
     const voice = v.voiceId || (isAdmin && /^[A-Za-z0-9]{8,64}$/.test(b.voice_id || "") ? b.voice_id : "");
     if (!voice) return err(400, "This poster doesn't have a saved voice. Enter the ElevenLabs voice ID of the author's clone (admin).", "no_voice");
     return slowJson(async () => {
-      const audio = await tts(env, voice, text, { seed: seedFor(slug) });
+      const audio = await tts(env, voice, text, { seed: seedFor(slug), say: cleanSay(v.say) });
       await env.POSTERS.put(`audio:${slug}:${section}`, audio, { metadata: { bytes: audio.byteLength } });
       v.poster.scripts[section] = text; v.audioVer = { ...(v.audioVer || {}), [section]: Date.now() };
       if (!v.voiceId && isAdmin) { v.voiceId = b.voice_id; await env.POSTERS.put("voiceslug:" + b.voice_id, slug); }
@@ -658,6 +676,17 @@ async function api(request, env, url) {
     return json({ ok: await deleteVoice(env, b.voice_id) });
   }
 
+  /* hear a pronunciation before building: a short line in a stock voice (a few credits) */
+  if (p === "/api/say-preview" && method === "POST") {
+    let b = {}; try { b = await request.json(); } catch {}
+    const text = String(b.text || "").trim();
+    if (!text || text.length > 80) return err(400, "Type how to say the word (up to 80 characters).", "bad_request");
+    try {
+      const audio = await tts(env, await hostVoice(env), text);
+      return new Response(audio, { headers: { "content-type": "audio/mpeg", "cache-control": "no-store" } });
+    } catch (e) { return err(502, e.message || "ElevenLabs failed.", "upstream"); }
+  }
+
   if (p === "/api/narrate" && method === "POST") {
     let b = {}; try { b = await request.json(); } catch {}
     const { voice_id, voice_token, slug, section } = b; const text = String(b.text || "").trim();
@@ -666,7 +695,7 @@ async function api(request, env, url) {
     if (!text || text.length > MAX_SCRIPT) return err(400, "The script is empty or too long.", "bad_request");
     return slowJson(async () => {
       const meta = {};
-      const audio = await tts(env, voice_id, text, { seed: seedFor(slug), prev_ids: b.prev_ids, meta });
+      const audio = await tts(env, voice_id, text, { seed: seedFor(slug), prev_ids: b.prev_ids, meta, say: cleanSay(b.say) });
       await env.POSTERS.put(`audio:${slug}:${section}`, audio, { metadata: { bytes: audio.byteLength } });
       return { ok: true, bytes: audio.byteLength, request_id: meta.requestId };
     });
@@ -678,7 +707,7 @@ async function api(request, env, url) {
     if (!/^[A-Za-z0-9]{8,64}$/.test(voice_id || "") || voice_token !== await hmac(env, "voice:" + voice_id)) return err(403, "This voice can't be used here.", "bad_voice");
     if (!/^[a-z0-9]{6,20}$/.test(slug || "") || !Number.isInteger(i) || i < 0 || i >= MAX_POD_LINES) return err(400, "Bad request.", "bad_request");
     if (!text || text.length > MAX_POD_LINE) return err(400, "The line is empty or too long.", "bad_request");
-    const meta = {}, ctx = { previous_text: String(b.previous_text || ""), next_text: String(b.next_text || ""), seed: seedFor(slug), prev_ids: b.prev_ids, meta };
+    const meta = {}, ctx = { previous_text: String(b.previous_text || ""), next_text: String(b.next_text || ""), seed: seedFor(slug), prev_ids: b.prev_ids, meta, say: cleanSay(b.say) };
     return slowJson(async () => {
       let audio;
       if (b.speaker === "host") {
@@ -737,7 +766,7 @@ async function api(request, env, url) {
     for (const k of Object.keys(poster.figures)) if (!(await env.POSTERS.get(`figure:${slug}:${k}`, "stream"))) delete poster.figures[k];
     const createdAt = Date.now();
     const avatar = !!(await env.POSTERS.get(`avatar:${slug}`));
-    await env.POSTERS.put("poster:" + slug, JSON.stringify({ displayName, spokenName, createdAt, poster, audio: SECTIONS, podcast: podN, avatar, ...(keepClones(env) ? { voiceId: String(b.voice_id || "") } : {}) }), { metadata: { title: poster.title.slice(0, 200), displayName, createdAt } });
+    await env.POSTERS.put("poster:" + slug, JSON.stringify({ displayName, spokenName, createdAt, poster, audio: SECTIONS, podcast: podN, avatar, say: cleanSay(b.say), ...(keepClones(env) ? { voiceId: String(b.voice_id || "") } : {}) }), { metadata: { title: poster.title.slice(0, 200), displayName, createdAt } });
     /* Every build gets its own permanent link; earlier posters are kept. */
     const ck = ownerKey(ownerId), list = ownedSlugs(await env.POSTERS.get(ck));
     await env.POSTERS.put(ck, JSON.stringify([slug, ...list.filter(x => x !== slug)].slice(0, 200)));
