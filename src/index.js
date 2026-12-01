@@ -286,15 +286,60 @@ async function cloneVoice(env, bytes, name, type = "audio/mpeg") {
   if (!SAMPLE_EXT[type]) type = "audio/mpeg";
   const fd = new FormData();
   fd.append("name", name);
-  fd.append("description", "Created via Fisher Poster Studio");
+  fd.append("description", STUDIO_TAG);
   fd.append("labels", JSON.stringify({ language: "en" }));   // a tag only: the accent comes from the sample itself
   fd.append("files", new Blob([bytes], { type }), "voice-sample." + SAMPLE_EXT[type]);
-  const res = await fetch(`${elevenBase(env)}/v1/voices/add`, { method: "POST", headers: { "xi-api-key": env.ELEVENLABS_API_KEY, accept: "application/json" }, body: fd });
-  if (!res.ok) throw new UpstreamError(await upstreamMessage(res, "ElevenLabs"), "upstream");
+  const add = () => fetch(`${elevenBase(env)}/v1/voices/add`, { method: "POST", headers: { "xi-api-key": env.ELEVENLABS_API_KEY, accept: "application/json" }, body: fd });
+  await ensureVoiceSlot(env);
+  let res = await add();
+  if (!res.ok) {
+    const msg = await upstreamMessage(res, "ElevenLabs");
+    /* slots full after all (e.g. the subscription check was unavailable): free one and try once more */
+    if (!SLOT_FULL.test(msg) || !(await evictOldestClone(env))) throw new UpstreamError(msg, "upstream");
+    res = await add();
+    if (!res.ok) throw new UpstreamError(await upstreamMessage(res, "ElevenLabs"), "upstream");
+  }
   const data = await res.json();
   if (!data.voice_id) throw new UpstreamError("ElevenLabs did not return a voice.", "upstream");
   return data.voice_id;
 }
+/* Voice slots: the plan allows a fixed number of custom voices (Creator: 30). When they are full, the oldest clone
+   this studio made is deleted to make room. Host voices and clones made outside the studio are never touched.
+   The poster that used the deleted clone keeps all its audio; only re-recording it later needs a voice ID again. */
+const STUDIO_TAG = "Created via Fisher Poster Studio";
+async function studioClones(env) {
+  const res = await fetch(`${elevenBase(env)}/v1/voices`, { headers: { "xi-api-key": env.ELEVENLABS_API_KEY, accept: "application/json" } });
+  if (!res.ok) return [];
+  const keep = new Set([env.HOST_AC_VOICE_ID, env.HOST_HUN_VOICE_ID, env.HOST_VOICE_ID].filter(Boolean));
+  return ((await res.json()).voices || [])
+    .filter(v => v && v.voice_id && v.category === "cloned" && (v.description || "").includes(STUDIO_TAG) && !keep.has(v.voice_id))
+    .sort((a, b) => (a.created_at_unix || 0) - (b.created_at_unix || 0));
+}
+async function evictOldestClone(env) {
+  const oldest = (await studioClones(env))[0];
+  if (!oldest || !(await deleteVoice(env, oldest.voice_id))) return null;
+  const slug = await env.POSTERS.get("voiceslug:" + oldest.voice_id);
+  if (slug) {
+    const v = await env.POSTERS.get("poster:" + slug, "json");
+    if (v && v.voiceId === oldest.voice_id) {
+      delete v.voiceId;
+      await env.POSTERS.put("poster:" + slug, JSON.stringify(v), { metadata: { title: v.poster.title.slice(0, 200), displayName: v.displayName, createdAt: v.createdAt } });
+    }
+    await env.POSTERS.delete("voiceslug:" + oldest.voice_id);
+  }
+  return oldest.voice_id;
+}
+/* before cloning: free a slot if the account is at its limit (the subscription reports used and allowed slots) */
+async function ensureVoiceSlot(env) {
+  try {
+    const res = await fetch(`${elevenBase(env)}/v1/user/subscription`, { headers: { "xi-api-key": env.ELEVENLABS_API_KEY, accept: "application/json" } });
+    if (!res.ok) return;
+    const sub = await res.json(), limit = Number(sub.voice_limit), used = Number(sub.voice_slots_used);
+    if (limit > 0 && used >= limit) await evictOldestClone(env);
+  } catch {}
+}
+const SLOT_FULL = /voice.?limit|voice.?slot|maximum.{0,30}voices|too many.{0,20}voices/i;
+
 async function deleteVoice(env, voiceId) {
   try {
     const res = await fetch(`${elevenBase(env)}/v1/voices/${voiceId}`, { method: "DELETE", headers: { "xi-api-key": env.ELEVENLABS_API_KEY } });
@@ -551,7 +596,7 @@ async function api(request, env, url) {
       const audio = await tts(env, voice, text, { seed: seedFor(slug) });
       await env.POSTERS.put(`audio:${slug}:${section}`, audio, { metadata: { bytes: audio.byteLength } });
       v.poster.scripts[section] = text; v.audioVer = { ...(v.audioVer || {}), [section]: Date.now() };
-      if (!v.voiceId && isAdmin) v.voiceId = b.voice_id;
+      if (!v.voiceId && isAdmin) { v.voiceId = b.voice_id; await env.POSTERS.put("voiceslug:" + b.voice_id, slug); }
       await env.POSTERS.put("poster:" + slug, JSON.stringify(v), { metadata: { title: v.poster.title.slice(0, 200), displayName: v.displayName, createdAt: v.createdAt } });
       return { ok: true, ver: v.audioVer[section] };
     });
@@ -696,6 +741,7 @@ async function api(request, env, url) {
     /* Every build gets its own permanent link; earlier posters are kept. */
     const ck = ownerKey(ownerId), list = ownedSlugs(await env.POSTERS.get(ck));
     await env.POSTERS.put(ck, JSON.stringify([slug, ...list.filter(x => x !== slug)].slice(0, 200)));
+    if (keepClones(env) && b.voice_id) await env.POSTERS.put("voiceslug:" + b.voice_id, slug);
     const voiceDeleted = keepClones(env) ? false : await deleteVoice(env, b.voice_id);
     return json({ ok: true, slug, url: new URL("/p/" + slug, url).toString(), voiceDeleted });
   }
