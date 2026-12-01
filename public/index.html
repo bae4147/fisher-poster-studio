@@ -706,9 +706,12 @@ function renderScripts(){
     const d=document.createElement("div");d.className="scr"+(cls?" "+cls:"");const h=document.createElement("div");h.className="h";h.textContent=label;
     const t=document.createElement("textarea");t.value=val||"";
     const row=document.createElement("div");row.className="edrow";row.style.marginTop="6px";
-    const b=document.createElement("button");b.type="button";b.className="btn small";b.textContent="Save";b.title="Saves the text and records the new audio for this "+what;
+    const b=document.createElement("button");b.type="button";b.className="btn sec small";b.disabled=true;b.textContent="Save";b.title="Saves the text and records the new audio for this "+what;
     const m=document.createElement("span");m.className="edmsg";m.style.margin="0";
-    const mark=()=>{const ch=t.value.trim()!==(val||"").trim();m.className="edmsg";m.textContent=ch?"Changed. Press Save to update the text and the audio.":"";};
+    /* the Save button lights up only when the text differs from what is recorded */
+    const changed=()=>t.value.trim()!==(val||"").trim();
+    const paint=()=>{const ch=changed();b.className="btn small"+(ch?"":" sec");b.disabled=!ch;};
+    const mark=()=>{paint();m.className="edmsg";m.textContent=changed()?"Changed. Press Save to update the text and the audio.":"";};
     t.addEventListener("input",mark);
     b.onclick=async()=>{
       const text=t.value.trim();if(text.length<min){m.className="edmsg bad";m.textContent="The text is too short.";return;}
@@ -724,11 +727,11 @@ function renderScripts(){
         let ok;
         try{ok=await send();}
         catch(e){if(e&&e.code==="no_voice"&&!isHost){ED.hasVoice=false;ED.tmpVoice=null;ok=await send();}else throw e;}
-        if(ok){done(text);val=text;m.className="edmsg ok";m.textContent="Saved. The new audio plays on the poster now.";}
+        if(ok){done(text);val=text;t.value=text;m.className="edmsg ok";m.textContent="Saved. The new audio plays on the poster now.";}
         else{m.className="edmsg";m.textContent="";}
       }
       catch(e){m.className="edmsg bad";m.textContent=(e&&e.message)||"Could not re-record.";}
-      b.disabled=false;
+      paint();
     };
     row.append(b,m);d.append(h,t,row);box.append(d);
   };
