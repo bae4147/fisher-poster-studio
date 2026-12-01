@@ -392,6 +392,18 @@ async function tts(env, voiceId, text, ctx = {}) {
   return res.arrayBuffer();
 }
 
+/* The podcast host's line: a faculty host speaks in their own consented clone; otherwise a stock voice. */
+async function hostSpeak(env, hostKey, text, ctx) {
+  const hk = HOSTS[hostKey] ? hostKey : "stock", fixed = HOSTS[hk].voiceVar && env[HOSTS[hk].voiceVar];
+  if (fixed) return tts(env, fixed, text, { ...ctx, model: env[`HOST_${hk.toUpperCase()}_MODEL_ID`] || "" });
+  try { return await tts(env, await hostVoice(env), text, ctx); }
+  catch (e) {
+    if (!/error 404|voice_not_found|not found/i.test(String(e.message))) throw e;
+    await env.POSTERS.delete("host_voice");
+    return tts(env, await hostVoice(env, true), text, ctx);   // the saved/default voice is gone: pick again
+  }
+}
+
 /* The podcast host speaks in a stock ElevenLabs voice. Stock voices differ between accounts,
    so use HOST_VOICE_ID if it works, otherwise pick a premade voice this account has (never a clone). */
 async function hostVoice(env, refresh = false) {
@@ -602,19 +614,26 @@ async function api(request, env, url) {
   if (p === "/api/rerecord" && method === "POST") {
     let b = {}; try { b = await request.json(); } catch {}
     const slug = String(b.slug || ""), section = String(b.section || ""), text = String(b.text || "").trim();
-    if (!/^[a-z0-9]{6,20}$/.test(slug) || !SECTIONS.includes(section)) return err(400, "Bad request.", "bad_request");
-    if (text.length < 20 || text.length > MAX_SCRIPT) return err(400, "The script is empty or too long.", "bad_request");
+    const podM = section.match(/^pod-(\d{1,2})$/), podI = podM ? Number(podM[1]) : -1;
+    if (!/^[a-z0-9]{6,20}$/.test(slug) || !(SECTIONS.includes(section) || podM)) return err(400, "Bad request.", "bad_request");
+    if (podM ? (text.length < 2 || text.length > MAX_POD_LINE) : (text.length < 20 || text.length > MAX_SCRIPT)) return err(400, "The script is empty or too long.", "bad_request");
     const v = await env.POSTERS.get("poster:" + slug, "json");
     if (!v) return err(404, "Poster not found.", "not_found");
     if (!(await canEdit(slug))) return err(403, "Only the browser that made this poster, or the admin code, can edit it.", "not_owner");
+    const lines = (v.poster.podcast && v.poster.podcast.lines) || [], line = podM ? lines[podI] : null;
+    if (podM && !line) return err(400, "That podcast line doesn't exist.", "bad_request");
+    const byHost = !!(line && line.speaker === "host");
     const isAdmin = env.ADMIN_CODE && (request.headers.get("x-admin-code") || "") === env.ADMIN_CODE;
     const voice = v.voiceId || (isAdmin && /^[A-Za-z0-9]{8,64}$/.test(b.voice_id || "") ? b.voice_id : "");
-    if (!voice) return err(400, "This poster doesn't have a saved voice. Enter the ElevenLabs voice ID of the author's clone (admin).", "no_voice");
+    if (!voice && !byHost) return err(400, "This poster doesn't have a saved voice. Enter the ElevenLabs voice ID of the author's clone (admin).", "no_voice");
     return slowJson(async () => {
-      const audio = await tts(env, voice, text, { seed: seedFor(slug), say: cleanSay(v.say) });
+      const ctx = { seed: seedFor(slug), say: cleanSay(v.say) };
+      if (podM) { ctx.previous_text = lines.slice(Math.max(0, podI - 2), podI).map(x => x.text).join(" "); ctx.next_text = (lines[podI + 1] && lines[podI + 1].text) || ""; }
+      const audio = byHost ? await hostSpeak(env, v.poster.podcast.hostKey || "stock", text, ctx) : await tts(env, voice, text, ctx);
       await env.POSTERS.put(`audio:${slug}:${section}`, audio, { metadata: { bytes: audio.byteLength } });
-      v.poster.scripts[section] = text; v.audioVer = { ...(v.audioVer || {}), [section]: Date.now() };
-      if (!v.voiceId && isAdmin) { v.voiceId = b.voice_id; await env.POSTERS.put("voiceslug:" + b.voice_id, slug); }
+      if (podM) line.text = text; else v.poster.scripts[section] = text;
+      v.audioVer = { ...(v.audioVer || {}), [section]: Date.now() };
+      if (!v.voiceId && isAdmin && !byHost) { v.voiceId = b.voice_id; await env.POSTERS.put("voiceslug:" + b.voice_id, slug); }
       await env.POSTERS.put("poster:" + slug, JSON.stringify(v), { metadata: { title: v.poster.title.slice(0, 200), displayName: v.displayName, createdAt: v.createdAt } });
       return { ok: true, ver: v.audioVer[section] };
     });
@@ -710,16 +729,8 @@ async function api(request, env, url) {
     const meta = {}, ctx = { previous_text: String(b.previous_text || ""), next_text: String(b.next_text || ""), seed: seedFor(slug), prev_ids: b.prev_ids, meta, say: cleanSay(b.say) };
     return slowJson(async () => {
       let audio;
-      if (b.speaker === "host") {
-        const hk = HOSTS[b.host] ? b.host : "stock", fixed = HOSTS[hk].voiceVar && env[HOSTS[hk].voiceVar];
-        if (fixed) audio = await tts(env, fixed, text, { ...ctx, model: env[`HOST_${hk.toUpperCase()}_MODEL_ID`] || "" });   // faculty host: their own consented clone, never replaced
-        else try { audio = await tts(env, await hostVoice(env), text, ctx); }
-        catch (e) {
-          if (!/error 404|voice_not_found|not found/i.test(String(e.message))) throw e;
-          await env.POSTERS.delete("host_voice");
-          audio = await tts(env, await hostVoice(env, true), text, ctx);   // the saved/default voice is gone: pick again
-        }
-      } else audio = await tts(env, voice_id, text, ctx);
+      if (b.speaker === "host") audio = await hostSpeak(env, b.host, text, ctx);
+      else audio = await tts(env, voice_id, text, ctx);
       await env.POSTERS.put(`audio:${slug}:pod-${i}`, audio, { metadata: { bytes: audio.byteLength } });
       return { ok: true, bytes: audio.byteLength, request_id: meta.requestId };
     });

@@ -279,7 +279,7 @@ async function openViewer(slug){
   try{const res=await fetch("/api/posters/"+slug);if(res.status===404){$("vmsg").innerHTML='This poster was not found. <a href="/">Go to Fisher Poster Studio</a>';return;}v=await res.json();if(v.error)throw 0;}
   catch(e){$("vmsg").textContent="Could not load this poster. Please try again.";return;}
   SECTIONS=Array.isArray(v.audio)&&v.audio.length?ALL_SECTIONS.filter(k=>v.audio.includes(k)):SECTIONS;
-  V={slug,data:v,urls:{},chat:[],chatInit:false};
+  V={slug,data:v,urls:{},chat:[],chatInit:false,audioVer:v.audioVer||{}};
   SECTIONS.forEach(k=>{V.urls[k]="/audio/"+slug+"/"+k+".mp3"+(v.audioVer&&v.audioVer[k]?"?v="+v.audioVer[k]:"");});
   document.title=v.poster.title+" · Interactive poster";
   renderPoster(v);$("vmsg").classList.add("hidden");$("poster").classList.remove("hidden");resize();
@@ -423,7 +423,7 @@ $("pstop").onclick=()=>{stopPodcast();};
 
 /* ---- podcast: plays the recorded turns in order, animates the speaker, zooms to the panel each turn is about ---- */
 const POD={i:0,audio:null,next:null,on:false,paused:false,sec:null,timer:0};
-const podUrl=i=>"/audio/"+V.slug+"/pod-"+i+".mp3";
+const podUrl=i=>"/audio/"+V.slug+"/pod-"+i+".mp3"+(V.audioVer&&V.audioVer["pod-"+i]?"?v="+V.audioVer["pod-"+i]:"");
 function podLines(){return (V&&V.data.poster.podcast&&V.data.poster.podcast.lines)||[];}
 function podLabel(){$("ppod").textContent=POD.on&&!POD.paused?"❚❚ Pause the podcast":POD.on?"▶ Resume the podcast":"▶ Play the podcast · ~3 min";}
 function zoomTo(sec){

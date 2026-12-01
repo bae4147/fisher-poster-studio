@@ -616,28 +616,37 @@ function renderScripts(){
   const add=(label,val,set,cls)=>{const d=document.createElement("div");d.className="scr"+(cls?" "+cls:"");const h=document.createElement("div");h.className="h";h.textContent=label;const t=document.createElement("textarea");t.value=val||"";if(ED.existing)t.readOnly=true;else t.addEventListener("input",()=>set(t.value));d.append(h,t);box.append(d);};
   const h3=t=>{const x=document.createElement("h3");x.textContent=t;x.style.cssText="font-size:14px;margin:6px 0 10px";box.append(x);};
   h3("Panel narration");
-  PANELS.forEach(k=>{
-    if(!ED.existing){add(PANEL_NAMES[k],p.scripts[k],v=>{p.scripts[k]=v;});return;}
-    /* finished poster: edit a panel's script and re-record just that panel with the author's voice */
-    const d=document.createElement("div");d.className="scr";const h=document.createElement("div");h.className="h";h.textContent=PANEL_NAMES[k];
-    const t=document.createElement("textarea");t.value=p.scripts[k]||"";
+  /* finished poster: edit one panel's script or one podcast line, and re-record just that part */
+  const rerec=(label,val,section,isHost,min,what,done,cls)=>{
+    const d=document.createElement("div");d.className="scr"+(cls?" "+cls:"");const h=document.createElement("div");h.className="h";h.textContent=label;
+    const t=document.createElement("textarea");t.value=val||"";
     const row=document.createElement("div");row.className="edrow";row.style.marginTop="6px";
-    const b=document.createElement("button");b.type="button";b.className="btn sec small";b.textContent="Re-record this panel";
+    const b=document.createElement("button");b.type="button";b.className="btn sec small";b.textContent="Re-record this "+what;
     const m=document.createElement("span");m.className="edmsg";m.style.margin="0";
+    const mark=()=>{const ch=t.value.trim()!==(val||"").trim();m.className="edmsg";m.textContent=ch?"Changed. Press Re-record to update the audio; the text is saved when you do.":"";};
+    t.addEventListener("input",mark);
     b.onclick=async()=>{
-      const text=t.value.trim();if(text.length<20){m.className="edmsg bad";m.textContent="The script is too short.";return;}
+      const text=t.value.trim();if(text.length<min){m.className="edmsg bad";m.textContent="The text is too short.";return;}
       let voice_id="";
-      if(!ED.hasVoice){voice_id=(prompt("This poster has no saved voice. Enter the ElevenLabs voice ID of the author's clone (needs the admin code):")||"").trim();if(!voice_id)return;}
-      b.disabled=true;m.className="edmsg";m.textContent="Recording… (uses ElevenLabs credits for this panel only)";
-      try{await edSend("/api/rerecord",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({slug:ED.existing,section:k,text,voice_id})});
-        p.scripts[k]=text;ED.hasVoice=true;m.className="edmsg ok";m.textContent="Re-recorded. It plays on the poster now.";}
+      if(!isHost&&!ED.hasVoice){voice_id=(prompt("This poster has no saved voice. Enter the ElevenLabs voice ID of the author's clone (needs the admin code):")||"").trim();if(!voice_id)return;}
+      b.disabled=true;m.className="edmsg";m.textContent="Recording… (uses ElevenLabs credits for this "+what+" only)";
+      try{await edSend("/api/rerecord",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({slug:ED.existing,section,text,voice_id})});
+        done(text);val=text;if(!isHost)ED.hasVoice=true;m.className="edmsg ok";m.textContent="Re-recorded. It plays on the poster now.";}
       catch(e){m.className="edmsg bad";m.textContent=(e&&e.message)||"Could not re-record.";}
       b.disabled=false;
     };
     row.append(b,m);d.append(h,t,row);box.append(d);
+  };
+  PANELS.forEach(k=>{
+    if(!ED.existing){add(PANEL_NAMES[k],p.scripts[k],v=>{p.scripts[k]=v;});return;}
+    rerec(PANEL_NAMES[k],p.scripts[k],k,false,20,"panel",text=>{p.scripts[k]=text;});
   });
   const L=(p.podcast&&p.podcast.lines)||[];
-  if(L.length){h3("Podcast");L.forEach((l,i)=>add((l.speaker==="host"?(p.podcast.host||"Host"):ED.spoken)+" · "+(i+1),l.text,v=>{l.text=v;},"pod"));}
+  if(L.length){h3("Podcast");L.forEach((l,i)=>{
+    const label=(l.speaker==="host"?(p.podcast.host||"Host"):ED.spoken)+" · "+(i+1);
+    if(!ED.existing)add(label,l.text,v=>{l.text=v;},"pod");
+    else rerec(label,l.text,"pod-"+i,l.speaker==="host",2,"line",text=>{l.text=text;},"pod");
+  });}
 }
 function renderFigList(){
   const box=$("figlist");box.innerHTML="";
@@ -724,7 +733,7 @@ function reviewAndEdit(poster,spoken,opts={}){
   if(ED.existing)for(const k of Object.keys(ED.poster.figures))ED.figs[k]={url:"/figure/"+ED.existing+"/"+k+".png"};   // figures already saved
   renderFigList();
   $("figpdfbox").classList.toggle("hidden",!!paperFile||!ED.existing);
-  $("scrnote").textContent=ED.existing?"What the recorded voice says. To change a panel's narration, edit its script and click Re-record (uses ElevenLabs credits for that panel only). The podcast can't be re-recorded here.":"What your AI voice will say. Edit it so it matches the poster.";
+  $("scrnote").textContent=ED.existing?"What the recorded voice says. To change a panel's narration, edit its script and click Re-record (uses ElevenLabs credits for that panel only). Podcast lines can be edited and re-recorded one at a time the same way.":"What your AI voice will say. Edit it so it matches the poster.";
   $("edok").textContent=ED.existing?"Save changes":"Looks good: record voice and save";
   document.querySelector("#editor .edbar .muted").textContent=ED.existing?"Editing a finished poster. Narration and podcast audio stay as recorded.":"Nothing is recorded yet. Recording starts when you click the button on the right.";
   document.querySelectorAll(".edtabs button").forEach((x,i)=>x.classList.toggle("on",i===0));document.querySelectorAll(".edsec").forEach((x,i)=>x.classList.toggle("hidden",i!==0));
