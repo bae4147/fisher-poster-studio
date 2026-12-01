@@ -74,6 +74,23 @@ input[type=text]:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rg
 .btn:disabled{opacity:.4;cursor:default}
 .ok{color:#0f8a4b}
 .bad{color:#c2410c}
+.vtabs{display:flex;gap:6px;margin:6px 0 14px}
+.vtabs button{font:inherit;font-size:14px;padding:7px 14px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#374151;cursor:pointer}
+.vtabs button.on{background:#111827;color:#fff;border-color:#111827}
+.recbox{border:1px solid #e5e7eb;border-radius:10px;padding:16px;background:#fafbfc}
+.rectips{font-size:13.5px;color:#4b5563;margin:0 0 12px;padding-left:18px}
+.rectips li{margin:2px 0}
+.recscript{max-height:300px;overflow:auto;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:14px 16px;font-size:16.5px;line-height:1.65;color:#111827}
+.recscript p{margin:0 0 12px}
+.recbar{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
+.recbtn{background:#dc2626;border-color:#dc2626}
+.recbtn:hover:not(:disabled){background:#b91c1c}
+.recdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#dc2626;margin-right:6px;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+.reclvl{flex:1;min-width:120px;height:8px;background:#e5e7eb;border-radius:5px;overflow:hidden}
+.reclvl i{display:block;height:100%;width:0;background:#16a34a;transition:width .08s}
+.reclvl i.hot{background:#dc2626}
+.recmsg{font-size:13.5px;color:#4b5563;margin-top:8px;min-height:1.2em}
 .clip{border:1px solid #e5e7eb;border-radius:10px;padding:14px;margin:12px 0 0;background:#fafbfc}
 .clip .top{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px;margin-bottom:10px;color:#374151}
 .clip video,.clip audio{width:100%;max-height:220px;display:block;border-radius:8px}
@@ -153,8 +170,22 @@ code.k{background:#f1f5f9;border:1px solid #e2e8f0;border-radius:5px;padding:1px
 
   <div class="step" id="s3">
    <h2><span class="n">4</span>Your voice</h2>
-   <p class="sub">Add audio or video of <b>you</b> speaking: a lecture recording, a talk, or a voice memo. Use parts where only you are talking (no students, music or applause). Aim for 1 to 3 minutes in total; 30 seconds is the minimum and 5 minutes the maximum. Long files are fine: trim each one to the part you want, and the studio compresses it before sending.</p>
+   <p class="sub">Your AI voice is made from a sample of you speaking. Recording it here usually sounds best. Aim for 1 to 3 minutes in total; 30 seconds is the minimum.</p>
+   <div class="vtabs"><button type="button" id="vtrec" class="on">Record here (recommended)</button><button type="button" id="vtup">Upload a file instead</button></div>
+   <div id="vrec" class="recbox">
+    <ul class="rectips">
+     <li>Find a quiet room. Turn off fans and close the door.</li>
+     <li>Use a headset or external microphone if you have one, about a hand's width from your mouth.</li>
+     <li>Read the passage below aloud in your normal speaking voice, as if explaining to a colleague. Stop whenever you like: a minute or more is enough, and the whole passage is about 3 minutes.</li>
+    </ul>
+    <div class="recscript" id="recscript"></div>
+    <div class="recbar"><button class="btn recbtn" type="button" id="recgo">● Start recording</button><span id="rectime" style="font-variant-numeric:tabular-nums;font-size:15px;color:#374151">0:00</span><div class="reclvl"><i id="reclvl"></i></div></div>
+    <div class="recmsg" id="recmsg"></div>
+   </div>
+   <div id="vup" class="hidden">
+   <p class="sub" style="margin-top:0">Add audio or video of <b>you</b> speaking: a lecture recording, a talk, or a voice memo. Use parts where only you are talking (no students, music or applause). Aim for 1 to 3 minutes in total; 30 seconds is the minimum and 5 minutes the maximum. Long files are fine: trim each one to the part you want, and the studio compresses it before sending.</p>
    <div class="drop" id="voicedrop">Drop audio/video files here, or click to choose (you can add several)<input type="file" id="voicein" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.mp4,.mov,.webm,.ogg" multiple class="hidden"></div>
+   </div>
    <div id="clips"></div>
    <div style="margin-top:18px;font-size:14.5px;color:#374151">Prepared voice: <b id="totlen">0:00</b> <span id="totmsg" class="bad">— add at least 0:30</span></div>
    <div class="meter"><span class="band" style="left:20%;width:40%"></span><i id="totbar" style="width:0"></i></div>
@@ -340,6 +371,70 @@ function addClip(file){
   };
   $("clips").appendChild(el);clips.push(c);updTotal();
 }
+/* ---------- record in the browser (default) ----------
+   Raw PCM straight from the microphone, with the browser's noise suppression, echo cancellation and auto gain
+   turned off: those filters change the timbre and the clone copies the artefacts. Each take becomes a ready clip. */
+const REC_SCRIPT=[
+ "Hello, and thank you for taking a moment to listen. I'd like to tell you a little about how I think about research, and why some questions stay with me for years.",
+ "Most of my work starts with something small that doesn't quite make sense. A manager tells me one thing, the data says another, and the textbook explanation sits somewhere in between. When that happens, I try not to smooth it over. Instead, I ask: what would have to be true for both of these to be right at the same time?",
+ "That question usually leads to a study. Sometimes it's a survey of a few hundred employees; sometimes it's an experiment that runs for weeks; and once in a while it's a dataset so large that the hardest part is simply deciding what to look at first. Each approach has its own strengths, and its own blind spots. A good project, I think, uses more than one.",
+ "People often ask me whether findings like these really change anything in practice. It's a fair question. My honest answer is: sometimes, and usually more slowly than we'd hope. But when an idea does take hold, the effect can be surprisingly large. A hospital changes how it hands off patients between shifts. A team rethinks who speaks first in a meeting. A company stops rewarding the very behavior it says it wants to discourage.",
+ "Of course, not every result is exciting. Some of the most useful findings are the ones that say, \"this popular idea doesn't hold up as well as we thought.\" Those are harder to publish and harder to explain at dinner parties, but they matter. They keep the field honest.",
+ "If I had to give one piece of advice to a student starting out, it would be this: stay curious about the details. Read the methods section. Look at the actual numbers, not just the summary. Talk to the people who live with the problem every day. The best questions are hiding in the parts that most people skip.",
+ "And if you're a practitioner listening to this, I'd love to hear from you. Tell me where the research gets it right, and where it misses the point entirely. Some of my favorite projects began with exactly that kind of conversation.",
+ "Thanks again for listening. I hope you enjoy the poster, and please feel free to ask questions. That's what it's here for."
+];
+$("recscript").innerHTML=REC_SCRIPT.map(t=>"<p>"+esc(t)+"</p>").join("");
+$("vtrec").onclick=()=>{$("vtrec").classList.add("on");$("vtup").classList.remove("on");$("vrec").classList.remove("hidden");$("vup").classList.add("hidden");};
+$("vtup").onclick=()=>{$("vtup").classList.add("on");$("vtrec").classList.remove("on");$("vup").classList.remove("hidden");$("vrec").classList.add("hidden");if(REC)stopRec();};
+let REC=null, takeSeq=0;
+$("recgo").onclick=()=>REC?stopRec():startRec();
+async function startRec(){
+  const msg=$("recmsg");msg.textContent="";
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg.innerHTML='<span class="bad">This browser can\'t record. Try Chrome, Edge or Safari, or upload a file instead.</span>';return;}
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});}
+  catch(e){msg.innerHTML='<span class="bad">Microphone access was blocked. Allow it in the browser\'s address bar and try again.</span>';return;}
+  const ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const src=ctx.createMediaStreamSource(stream), proc=ctx.createScriptProcessor(4096,1,1), mute=ctx.createGain();mute.gain.value=0;
+  const r={stream,ctx,src,proc,mute,chunks:[],n:0,peak:0,loud:0,t0:Date.now()};
+  proc.onaudioprocess=e=>{
+    const d=e.inputBuffer.getChannelData(0);r.chunks.push(new Float32Array(d));r.n+=d.length;
+    let pk=0,ss=0;for(let i=0;i<d.length;i++){const a=Math.abs(d[i]);if(a>pk)pk=a;ss+=d[i]*d[i];}
+    if(pk>r.peak)r.peak=pk; const rms=Math.sqrt(ss/d.length); if(rms>0.01)r.loud+=d.length;
+    const lv=$("reclvl");lv.style.width=Math.min(100,rms*400)+"%";lv.className=pk>0.98?"hot":"";
+    const t=r.n/ctx.sampleRate;$("rectime").textContent=fmt(t);
+    if(t>=MAX_VOICE)stopRec();
+  };
+  src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);
+  REC=r;$("recgo").innerHTML='<span class="recdot"></span>Stop';$("recgo").classList.remove("recbtn");
+  msg.textContent="Recording… read at your own pace. Press Stop whenever you're done.";
+  check();
+}
+async function stopRec(){
+  const r=REC;if(!r)return;REC=null;
+  try{r.src.disconnect();r.proc.disconnect();}catch(e){}
+  r.stream.getTracks().forEach(t=>t.stop());
+  $("recgo").textContent="● Record another take";$("recgo").classList.add("recbtn");$("reclvl").style.width="0";
+  const rate=r.ctx.sampleRate;try{await r.ctx.close();}catch(e){}
+  const raw=new Float32Array(r.n);let o=0;for(const c of r.chunks){raw.set(c,o);o+=c.length;}
+  const secs=r.n/rate, msg=$("recmsg");
+  if(secs<3){msg.innerHTML='<span class="bad">That take was too short. Try again.</span>';$("rectime").textContent="0:00";return;}
+  if(r.loud/r.n<0.1){msg.innerHTML='<span class="bad">We could barely hear you. Check that the right microphone is selected, move closer, and try again.</span>';return;}
+  let pcm=raw; if(rate!==44100){const ab=new AudioBuffer({length:raw.length,numberOfChannels:1,sampleRate:rate});ab.copyToChannel(raw,0);const off=new OfflineAudioContext(1,Math.ceil(raw.length*44100/rate),44100);const s=off.createBufferSource();s.buffer=ab;s.connect(off.destination);s.start();pcm=(await off.startRendering()).getChannelData(0);}
+  addTake(pcm);
+  msg.innerHTML=r.peak>0.98?'<span class="bad">Parts of this take were too loud and distorted. Move a little further from the microphone and record another take, then remove this one.</span>':'<span class="ok">✓ Take saved.</span> '+(voiceSeconds()<MIN_VOICE?"Record a bit more to reach 0:30.":"You can record another take to add more, or continue below.");
+}
+function addTake(pcm){
+  const c={id:++clipSeq,file:null,pcm,state:"ready",start:0,end:pcm.length/44100,dur:pcm.length/44100};
+  const url=URL.createObjectURL(encodeMp3(pcm,44100,128));
+  const el=document.createElement("div");el.className="clip";
+  el.innerHTML=`<div class="top"><span class="nm"></span><button class="btn sec small rm" type="button">Remove</button></div><audio controls preload="metadata"></audio><div class="state"><span class="ok">✓ Ready</span> · ${fmt(c.dur)} of your voice</div>`;
+  el.querySelector(".nm").textContent="Recorded take "+(++takeSeq);
+  el.querySelector("audio").src=url;c.el=el;c.draw=()=>{};
+  el.querySelector(".rm").onclick=()=>{const i=clips.indexOf(c);if(i>=0)clips.splice(i,1);URL.revokeObjectURL(url);el.remove();updTotal();};
+  $("clips").appendChild(el);clips.push(c);updTotal();
+}
 function alert0(t){const s=$("envnote");s.className="notice warn";s.textContent=t;setTimeout(()=>s.classList.add("hidden"),6000);}
 function voiceSeconds(){return clips.reduce((a,c)=>a+(c.pcm?c.pcm.length/44100:0),0);}
 function updTotal(){
@@ -427,6 +522,7 @@ function check(){
   if(!$("dname").value.trim())why.push("fill in your name");
   const t=voiceSeconds();if(t<MIN_VOICE)why.push("prepare at least 0:30 of voice");else if(t>MAX_VOICE)why.push("trim voice to 5:00 or less");
   if(clips.some(c=>c.state==="busy"))why.push("wait for clips to finish");
+  if(REC)why.push("stop the recording");
   if(!$("consent").checked)why.push("confirm consent");
   $("build").disabled=!!why.length||building;
   $("buildwhy").textContent=why.length?"To build: "+why.join(", ")+".":"";
