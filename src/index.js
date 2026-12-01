@@ -624,16 +624,27 @@ async function api(request, env, url) {
     if (podM && !line) return err(400, "That podcast line doesn't exist.", "bad_request");
     const byHost = !!(line && line.speaker === "host");
     const isAdmin = env.ADMIN_CODE && (request.headers.get("x-admin-code") || "") === env.ADMIN_CODE;
-    const voice = v.voiceId || (isAdmin && /^[A-Za-z0-9]{8,64}$/.test(b.voice_id || "") ? b.voice_id : "");
-    if (!voice && !byHost) return err(400, "This poster doesn't have a saved voice. Enter the ElevenLabs voice ID of the author's clone (admin).", "no_voice");
+    /* the author's voice: the saved clone, a fresh clone made on the edit page (voice token), or an admin-entered ID */
+    const okId = /^[A-Za-z0-9]{8,64}$/.test(b.voice_id || "");
+    const fresh = okId && b.voice_token && b.voice_token === await hmac(env, "voice:" + b.voice_id) ? b.voice_id : "";
+    const voice = fresh || v.voiceId || (isAdmin && okId ? b.voice_id : "");
+    if (!voice && !byHost) return err(400, "Your saved voice is no longer available. Record a short voice sample to re-record.", "no_voice");
     return slowJson(async () => {
       const ctx = { seed: seedFor(slug), say: cleanSay(v.say) };
       if (podM) { ctx.previous_text = lines.slice(Math.max(0, podI - 2), podI).map(x => x.text).join(" "); ctx.next_text = (lines[podI + 1] && lines[podI + 1].text) || ""; }
-      const audio = byHost ? await hostSpeak(env, v.poster.podcast.hostKey || "stock", text, ctx) : await tts(env, voice, text, ctx);
+      let audio;
+      if (byHost) audio = await hostSpeak(env, v.poster.podcast.hostKey || "stock", text, ctx);
+      else try { audio = await tts(env, voice, text, ctx); }
+      catch (e) {
+        if (!/error 404|voice_not_found|not found/i.test(String(e.message))) throw e;
+        if (v.voiceId === voice) { delete v.voiceId; await env.POSTERS.put("poster:" + slug, JSON.stringify(v), { metadata: { title: v.poster.title.slice(0, 200), displayName: v.displayName, createdAt: v.createdAt } }); }
+        throw new UpstreamError("Your saved voice is no longer available. Record a short voice sample to re-record.", "no_voice");
+      }
       await env.POSTERS.put(`audio:${slug}:${section}`, audio, { metadata: { bytes: audio.byteLength } });
       if (podM) line.text = text; else v.poster.scripts[section] = text;
       v.audioVer = { ...(v.audioVer || {}), [section]: Date.now() };
-      if (!v.voiceId && isAdmin && !byHost) { v.voiceId = b.voice_id; await env.POSTERS.put("voiceslug:" + b.voice_id, slug); }
+      const newVoice = fresh || (isAdmin && okId ? b.voice_id : "");
+      if (!byHost && newVoice && v.voiceId !== newVoice && (keepClones(env) || !fresh)) { v.voiceId = newVoice; await env.POSTERS.put("voiceslug:" + newVoice, slug); }
       await env.POSTERS.put("poster:" + slug, JSON.stringify(v), { metadata: { title: v.poster.title.slice(0, 200), displayName: v.displayName, createdAt: v.createdAt } });
       return { ok: true, ver: v.audioVer[section] };
     });

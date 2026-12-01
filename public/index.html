@@ -78,6 +78,10 @@ input[type=text]:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rg
 .sayrow input{font:inherit;font-size:14.5px;background:#fff;color:#111827;border:1px solid #d1d5db;border-radius:7px;padding:6px 9px;min-width:0}
 .sayrow input.w[readonly]{background:#f3f4f6;color:#374151}
 .sayrow .arr{color:#9ca3af}
+#vdlg{position:fixed;inset:0;z-index:80;background:rgba(17,24,39,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+#vdlg .box{background:#fff;border-radius:12px;max-width:640px;width:100%;max-height:92vh;overflow:auto;padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+#vdlg h3{margin:0 0 6px;font-size:18px}
+#vdlg .recscript{max-height:200px;font-size:15.5px}
 .vtabs{display:flex;gap:6px;margin:6px 0 14px}
 .vtabs button{font:inherit;font-size:14px;padding:7px 14px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#374151;cursor:pointer}
 .vtabs button.on{background:#111827;color:#fff;border-color:#111827}
@@ -312,6 +316,7 @@ async function refreshMe(){
 }
 async function checkServer(){
   try{const s=await call("/api/status");const miss=[];if(!s.openai)miss.push("OPENAI_API_KEY");if(!s.elevenlabs)miss.push("ELEVENLABS_API_KEY");if(!s.token)miss.push("TOKEN_SECRET");if(!s.storage)miss.push("POSTERS storage");
+    KEEPV=!!s.keepVoices;
     if(s.keepVoices)$("consentdel").textContent="While the studio is being tested, the clone is kept in the studio's ElevenLabs account and can be deleted at any time on request.";
     if(miss.length){const n=$("envnote");n.className="notice err";n.textContent="The studio isn't fully set up yet (missing on the server: "+miss.join(", ")+"). Building won't work until this is fixed.";}}
   catch(e){}
@@ -475,6 +480,86 @@ const getSay=()=>SAY.map(r=>[r.w.trim(),r.s.trim()]).filter(([w,sv])=>w&&sv);
 $("dname").addEventListener("input",syncNameRows);
 $("sayadd").onclick=()=>{if(SAY.length>=12)return;SAY.push({w:"",s:"",name:false});drawSay();const ins=$("sayrows").querySelectorAll(".w");ins[ins.length-1].focus();};
 syncNameRows();
+/* ---------- voice for re-recording a finished poster ----------
+   When the poster's saved clone is gone, the author records (or uploads) a short sample here instead of
+   needing a voice ID; it is cloned on the spot and used for this editing session. */
+let KEEPV=false;
+function micRecorder(onTick){
+  let r=null;
+  return {
+    async start(){
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+      const ctx=new (window.AudioContext||window.webkitAudioContext)();
+      const src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),mute=ctx.createGain();mute.gain.value=0;
+      r={stream,ctx,src,proc,chunks:[],n:0,peak:0};
+      proc.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0);r.chunks.push(new Float32Array(d));r.n+=d.length;let pk=0,ss=0;for(let i=0;i<d.length;i++){const a=Math.abs(d[i]);if(a>pk)pk=a;ss+=d[i]*d[i];}if(pk>r.peak)r.peak=pk;onTick(r.n/ctx.sampleRate,Math.sqrt(ss/d.length),pk);};
+      src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);
+    },
+    async stop(){
+      if(!r)return null;const x=r;r=null;
+      try{x.src.disconnect();x.proc.disconnect();}catch(e){}x.stream.getTracks().forEach(t=>t.stop());
+      const rate=x.ctx.sampleRate;try{await x.ctx.close();}catch(e){}
+      const raw=new Float32Array(x.n);let o=0;for(const c of x.chunks){raw.set(c,o);o+=c.length;}
+      return {pcm:await to44k(raw,rate),peak:x.peak};
+    },
+    get on(){return !!r;}
+  };
+}
+async function to44k(raw,rate){
+  if(rate===44100)return raw;
+  const ab=new AudioBuffer({length:raw.length,numberOfChannels:1,sampleRate:rate});ab.copyToChannel(raw,0);
+  const off=new OfflineAudioContext(1,Math.ceil(raw.length*44100/rate),44100);const s=off.createBufferSource();s.buffer=ab;s.connect(off.destination);s.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+async function fileToPcm(file){
+  const ctx=new (window.AudioContext||window.webkitAudioContext)();
+  try{const buf=await ctx.decodeAudioData(await file.arrayBuffer());const n=buf.length,ch=buf.numberOfChannels,m=new Float32Array(n);
+    for(let c=0;c<ch;c++){const d=buf.getChannelData(c);for(let i=0;i<n;i++)m[i]+=d[i]/ch;}
+    const lim=Math.min(n,Math.round(MAX_VOICE*buf.sampleRate));return await to44k(m.subarray(0,lim),buf.sampleRate);}
+  finally{try{ctx.close();}catch(e){}}
+}
+function askVoice(){
+  return new Promise(resolve=>{
+    const w=document.createElement("div");w.id="vdlg";
+    w.innerHTML=`<div class="box"><h3>Record your voice</h3>
+     <p class="sub" style="margin:0 0 10px;font-size:14px;color:#4b5563">Your AI voice for this poster is no longer saved, so we need a fresh sample of you speaking: at least 30 seconds, ideally a minute or more. Read the passage aloud in your normal voice, then press Stop.</p>
+     <div class="recscript">${REC_SCRIPT.slice(0,4).map(t=>"<p>"+esc(t)+"</p>").join("")}</div>
+     <div class="recbar"><button class="btn recbtn" type="button" data-a="rec">● Start recording</button><span data-a="time" style="font-variant-numeric:tabular-nums;font-size:15px">0:00</span><div class="reclvl"><i data-a="lvl"></i></div></div>
+     <div class="recmsg" data-a="msg"></div>
+     <div style="font-size:13.5px;color:#4b5563;margin-top:6px">Or use a file instead: <input type="file" accept="audio/*,video/*" data-a="file"></div>
+     <label class="consent" style="margin-top:14px"><input type="checkbox" data-a="ok"><span>This is my own voice, and I agree to an AI voice clone of me being created with ElevenLabs to re-record my poster.</span></label>
+     <div class="edrow" style="justify-content:flex-end;margin-top:14px"><button class="btn sec" type="button" data-a="cancel">Cancel</button><button class="btn" type="button" data-a="use" disabled>Use this voice</button></div></div>`;
+    document.body.append(w);
+    const q=a=>w.querySelector(`[data-a="${a}"]`),msg=q("msg");let pcm=null;
+    const ready=()=>{q("use").disabled=!(pcm&&pcm.length/44100>=MIN_VOICE&&q("ok").checked);};
+    const rec=micRecorder((t,rms,pk)=>{q("time").textContent=fmt(t);q("lvl").style.width=Math.min(100,rms*400)+"%";q("lvl").className=pk>0.98?"hot":"";if(t>=MAX_VOICE)toggle();});
+    const done=v=>{if(rec.on)rec.stop();w.remove();resolve(v);};
+    async function toggle(){
+      if(!rec.on){
+        try{await rec.start();}catch(e){msg.innerHTML='<span class="bad">Microphone access was blocked. Allow it in the address bar, or use a file.</span>';return;}
+        pcm=null;ready();q("rec").innerHTML='<span class="recdot"></span>Stop';q("rec").classList.remove("recbtn");msg.textContent="Recording…";return;
+      }
+      const r=await rec.stop();q("rec").textContent="● Record again";q("rec").classList.add("recbtn");q("lvl").style.width="0";
+      pcm=r.pcm;const t=pcm.length/44100;
+      msg.innerHTML=t<MIN_VOICE?'<span class="bad">That was '+fmt(t)+'. Please record at least 0:30.</span>':(r.peak>0.98?'<span class="bad">Some parts were too loud. Move a little away from the microphone and record again.</span>':'<span class="ok">✓ '+fmt(t)+' recorded.</span> Tick the box and press Use this voice.');
+      ready();
+    }
+    q("rec").onclick=toggle;q("ok").onchange=ready;
+    q("file").onchange=async()=>{const f=q("file").files[0];if(!f)return;if(rec.on)await rec.stop();msg.textContent="Reading the file…";
+      try{pcm=await fileToPcm(f);const t=pcm.length/44100;msg.innerHTML=t<MIN_VOICE?'<span class="bad">That file has only '+fmt(t)+' of audio. Use at least 0:30.</span>':'<span class="ok">✓ '+fmt(t)+' from the file.</span>';}
+      catch(e){pcm=null;msg.innerHTML='<span class="bad">This browser cannot read that file. Try an MP3 or record instead.</span>';}ready();};
+    q("cancel").onclick=()=>done(null);
+    q("use").onclick=async()=>{
+      q("use").disabled=true;q("cancel").disabled=true;msg.textContent="Creating your voice… (about half a minute)";
+      try{let b=encodeMp3(pcm,44100,192);if(b.size>VOICE_LIMIT)b=encodeMp3(pcm,44100,128);
+        const v=await call("/api/voice",{method:"POST",headers:{"content-type":"audio/mpeg","x-consent":"yes","x-name":(ED.displayName||"Fisher presenter").replace(/[^\x20-\x7e]/g,"")},body:b});
+        done({voice_id:v.voice_id,voice_token:v.voice_token});}
+      catch(e){msg.innerHTML='<span class="bad">'+esc((e&&e.message)||"Could not create the voice.")+'</span>';q("use").disabled=false;q("cancel").disabled=false;}
+    };
+  });
+}
+/* the temporary clone is removed when the author leaves the edit page (unless clones are being kept for testing) */
+addEventListener("pagehide",()=>{const v=ED&&ED.tmpVoice;if(v&&!KEEPV)navigator.sendBeacon("/api/voice/discard",new Blob([JSON.stringify(v)],{type:"application/json"}));});
 function alert0(t){const s=$("envnote");s.className="notice warn";s.textContent=t;setTimeout(()=>s.classList.add("hidden"),6000);}
 function voiceSeconds(){return clips.reduce((a,c)=>a+(c.pcm?c.pcm.length/44100:0),0);}
 function updTotal(){
@@ -627,11 +712,21 @@ function renderScripts(){
     t.addEventListener("input",mark);
     b.onclick=async()=>{
       const text=t.value.trim();if(text.length<min){m.className="edmsg bad";m.textContent="The text is too short.";return;}
-      let voice_id="";
-      if(!isHost&&!ED.hasVoice){voice_id=(prompt("This poster has no saved voice. Enter the ElevenLabs voice ID of the author's clone (needs the admin code):")||"").trim();if(!voice_id)return;}
-      b.disabled=true;m.className="edmsg";m.textContent="Recording… (uses ElevenLabs credits for this "+what+" only)";
-      try{await edSend("/api/rerecord",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({slug:ED.existing,section,text,voice_id})});
-        done(text);val=text;if(!isHost)ED.hasVoice=true;m.className="edmsg ok";m.textContent="Re-recorded. It plays on the poster now.";}
+      b.disabled=true;
+      const send=async()=>{
+        if(!isHost&&!ED.hasVoice&&!ED.tmpVoice){const v=await askVoice();if(!v)return false;ED.tmpVoice=v;}
+        m.className="edmsg";m.textContent="Recording… (uses ElevenLabs credits for this "+what+" only)";
+        const voice=!isHost&&ED.tmpVoice?ED.tmpVoice:{};
+        await edSend("/api/rerecord",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({slug:ED.existing,section,text,...voice})});
+        return true;
+      };
+      try{
+        let ok;
+        try{ok=await send();}
+        catch(e){if(e&&e.code==="no_voice"&&!isHost){ED.hasVoice=false;ED.tmpVoice=null;ok=await send();}else throw e;}
+        if(ok){done(text);val=text;m.className="edmsg ok";m.textContent="Re-recorded. It plays on the poster now.";}
+        else{m.className="edmsg";m.textContent="";}
+      }
       catch(e){m.className="edmsg bad";m.textContent=(e&&e.message)||"Could not re-record.";}
       b.disabled=false;
     };
@@ -729,7 +824,7 @@ $("figadd").onclick=async()=>{
 /* open / close */
 function reviewAndEdit(poster,spoken,opts={}){
   ED.poster=clone(poster);ED.poster.figures=ED.poster.figures||{};ED.figs={};ED.history=[];ED.spoken=spoken;ED.pdf=null;
-  ED.existing=opts.existing||null;ED.displayName=opts.displayName||"";ED.hasVoice=!!opts.hasVoice;
+  ED.existing=opts.existing||null;ED.displayName=opts.displayName||"";ED.hasVoice=!!opts.hasVoice;ED.tmpVoice=null;
   if(ED.existing)for(const k of Object.keys(ED.poster.figures))ED.figs[k]={url:"/figure/"+ED.existing+"/"+k+".png"};   // figures already saved
   renderFigList();
   $("figpdfbox").classList.toggle("hidden",!!paperFile||!ED.existing);
