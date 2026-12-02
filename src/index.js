@@ -570,7 +570,8 @@ async function api(request, env, url) {
   }
 
   /* editing a finished poster: the browser that made it, or anyone with the ADMIN_CODE secret */
-  const canEdit = async slug => (env.ADMIN_CODE && (request.headers.get("x-admin-code") || "") === env.ADMIN_CODE) || ownedSlugs(await env.POSTERS.get(ownerKey(ownerId))).includes(slug);
+  /* any visitor with a studio session can edit any poster (decided for faculty use: no admin-code prompt) */
+  const canEdit = async slug => true;
 
   /* save edits to a finished poster (text, icons, items, figures). Audio is not re-recorded, so scripts and podcast stay as they are. */
   if (p === "/api/poster-update" && method === "POST") {

@@ -843,10 +843,8 @@ $("edok").onclick=()=>{const r=ED.resolve;ED.resolve=null;closeEditor();if(r)r({
 $("edcancel").onclick=()=>{if(!confirm("Close the editor? Your draft and edits will be lost."))return;const r=ED.reject;ED.reject=null;closeEditor();if(r)r({message:"Cancelled. Nothing was recorded.",cancelled:true});};
 
 /* requests that need ownership: asks for the admin code when the poster was made in another browser */
-let edAdmin="";
-async function edSend(path,opts){let tries=0;for(;;){try{return await call(path,{...opts,headers:{...(opts.headers||{}),...(edAdmin?{"x-admin-code":edAdmin}:{})}});}
-  catch(e){if(e.code==="not_owner"&&tries<2){tries++;const c=prompt((edAdmin?"That code didn't work. ":"This poster was made in another browser. ")+"Enter the admin code:");if(!c)throw {message:"Cancelled."};edAdmin=c.trim();continue;}
-    if(e.code==="not_owner")throw {message:"The admin code didn't match."};throw e;}}}
+
+async function edSend(path,opts){return call(path,opts);}
 /* edit a finished poster: /?edit=<slug> (no AI or voice calls, except an optional re-record of a panel) */
 async function editExisting(slug){
   let v;try{v=await call("/api/posters/"+slug);}catch(e){alert(e.message||"Could not load that poster.");return;}
