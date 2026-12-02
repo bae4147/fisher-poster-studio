@@ -54,9 +54,7 @@ input[type=text]{box-sizing:border-box;width:100%;font:inherit;font-size:15px;ba
 .scr{margin-bottom:14px}.scr .h{font-size:13px;font-weight:600;color:#374151;margin-bottom:4px}
 .scr textarea{min-height:70px;font-size:14px}
 .scr.pod textarea{min-height:44px}
-#gallery a{position:relative}
 .ged{position:absolute;top:8px;right:8px;font-size:12px;font-weight:600;color:#2563eb;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:2px 8px;opacity:0;transition:opacity .15s}
-#gallery a:hover .ged{opacity:1}.ged:hover{background:#dbeafe}
 .photo{display:flex;gap:14px;align-items:flex-start}
 .photo img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid #d1d5db;flex:0 0 auto}
 textarea{box-sizing:border-box;width:100%;font:inherit;font-size:15px;line-height:1.5;background:#fff;color:#111827;border:1px solid #d1d5db;border-radius:8px;padding:10px 12px;resize:vertical;min-height:96px;transition:border-color .15s, box-shadow .15s}
@@ -225,10 +223,6 @@ code.k{background:#f1f5f9;border:1px solid #e2e8f0;border-radius:5px;padding:1px
   </div>
  </div>
 
- <div class="step">
-  <h2>Posters in the studio</h2>
-  <div id="gallery" class="gal"><span class="muted">Loading…</span></div>
- </div>
 </div>
 
 
@@ -919,10 +913,10 @@ $("build").onclick=async()=>{
     const r=await call("/api/publish",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({slug:v.slug,voice_id:v.voice_id,voice_token:v.voice_token,displayName:name,spokenName:spoken,poster,say:getSay()})});
     published=true;step("save","done");
     const link=location.origin+"/p/"+r.slug;
-    $("builddone").innerHTML='<b>Your poster is ready.</b> <a href="/p/'+r.slug+'" target="_blank" rel="noopener">Open it</a>. Share this link: <code class="k">'+esc(link)+'</code> <button class="btn sec small" type="button" id="copylink">Copy link</button><br>This link stays up. Editing is not available yet; building again makes a new poster with its own link.';
+    $("builddone").innerHTML='<b>Your poster is ready.</b> <a href="/p/'+r.slug+'" target="_blank" rel="noopener">Open it</a>. Share this link: <code class="k">'+esc(link)+'</code> <button class="btn sec small" type="button" id="copylink">Copy link</button><br>This link stays up. To change text, figures or the voice later, <a href="/?edit='+r.slug+'">edit this poster</a> (there is also an Edit link at the bottom of the poster). Building again makes a new poster with its own link.';
     $("builddone").classList.remove("hidden");
     $("copylink").onclick=async()=>{try{await navigator.clipboard.writeText(link);$("copylink").textContent="Copied";}catch(e){}};
-    refreshMe();loadGallery();
+    refreshMe();
   }catch(e){
     step(cur,"fail");$("builderr").innerHTML=friendly(e);$("builderr").classList.remove("hidden");
     if(v&&!published){try{await call("/api/voice/discard",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({voice_id:v.voice_id,voice_token:v.voice_token})});}catch(x){}}
@@ -930,17 +924,7 @@ $("build").onclick=async()=>{
   building=false;check();
 };
 
-/* ---------- gallery ---------- */
-async function loadGallery(){
-  const g=$("gallery");
-  try{const d=await call("/api/posters");g.innerHTML="";
-    if(!d.posters.length){g.innerHTML='<span class="muted">No posters yet. Yours could be the first.</span>';return;}
-    d.posters.forEach(p=>{const a=document.createElement("a");a.href="/p/"+p.slug;const t=document.createElement("div");t.className="t";t.textContent=p.title||"Untitled";const w=document.createElement("div");w.className="w";w.textContent=p.displayName||"";const ed=document.createElement("span");ed.className="ged";ed.textContent="Edit";ed.title="Edit this poster (no re-recording)";
-      ed.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();history.replaceState(null,"","/?edit="+p.slug);editExisting(p.slug);});a.append(t,w,ed);g.appendChild(a);});
-  }catch(e){g.innerHTML='<span class="muted">Could not load posters.</span>';}
-}
-
-checkServer();refreshMe();loadGallery();
+checkServer();refreshMe();
 window.__studio={clips,check};
 })();
 </script>
